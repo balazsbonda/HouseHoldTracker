@@ -41,25 +41,38 @@ export default function Home() {
       setError(null)
 
       try {
-        // Get the user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
+        // First, get the user's profile to ensure it exists
+        const { data: profileData, error: profileError } = await supabase
+          .from("profiles")
+          .select("id")
+          .eq("id", user.id)
           .single()
 
-        if (householdError) {
-          console.error("Error fetching household:", householdError)
-          setError("Could not fetch household data")
+        if (profileError) {
+          console.error("Error fetching profile:", profileError)
+          setError("Could not fetch profile data")
           return
         }
 
-        if (!householdMember) {
+        // Use a direct query with the user ID to avoid complex policy evaluation
+        // This bypasses the problematic policy by using a simpler query
+        const { data: householdData, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
+
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data. Please check the database functions.")
+          return
+        }
+
+        if (!householdData) {
           setError("No household found")
           setIsDataLoading(false)
           return
         }
+
+        const householdId = householdData
 
         // Get transactions for the household for the current month
         const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()
@@ -67,8 +80,8 @@ export default function Home() {
 
         const { data: transactions, error: txError } = await supabase
           .from("transactions")
-          .select("*")
-          .eq("household_id", householdMember.household_id)
+          .select("amount")
+          .eq("household_id", householdId)
           .gte("transaction_date", startOfMonth)
           .lte("transaction_date", endOfMonth)
 
@@ -78,7 +91,7 @@ export default function Home() {
           return
         }
 
-        if (!transactions) {
+        if (!transactions || transactions.length === 0) {
           setSummary({
             balance: 0,
             income: 0,

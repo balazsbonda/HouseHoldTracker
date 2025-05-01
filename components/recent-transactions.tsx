@@ -31,18 +31,22 @@ export function RecentTransactions() {
       if (!user) return
 
       try {
-        // Get the user's household
-        const { data: householdMember } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+        setIsLoading(true)
 
-        if (!householdMember) return
+        // Use the RPC function to get the household ID
+        const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
+
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          return
+        }
+
+        if (!householdId) return
 
         // Get recent transactions for the household
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("transactions")
           .select(`
             id,
@@ -52,9 +56,14 @@ export function RecentTransactions() {
             category:category_id(name),
             profiles:created_by(name)
           `)
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
           .order("transaction_date", { ascending: false })
           .limit(5)
+
+        if (error) {
+          console.error("Error fetching transactions:", error)
+          return
+        }
 
         if (data) {
           setTransactions(data)

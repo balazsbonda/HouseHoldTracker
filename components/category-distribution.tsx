@@ -26,13 +26,10 @@ export function CategoryDistribution() {
         setIsLoading(true)
         setError(null)
 
-        // Get the user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+        // Use the RPC function to get the household ID
+        const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
@@ -40,7 +37,7 @@ export function CategoryDistribution() {
           return
         }
 
-        if (!householdMember) {
+        if (!householdId) {
           setError("No household found")
           setIsLoading(false)
           return
@@ -50,7 +47,7 @@ export function CategoryDistribution() {
         const { data: categories, error: categoriesError } = await supabase
           .from("categories")
           .select("id, name")
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
           .eq("type", "expense")
 
         if (categoriesError) {
@@ -71,7 +68,7 @@ export function CategoryDistribution() {
         const { data: transactions, error: txError } = await supabase
           .from("transactions")
           .select("amount, category_id")
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
           .lt("amount", 0) // Only expenses
           .gte("transaction_date", startOfMonth)
           .lte("transaction_date", endOfMonth)

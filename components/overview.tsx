@@ -25,13 +25,10 @@ export function Overview() {
         setIsLoading(true)
         setError(null)
 
-        // Get the user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+        // Use the RPC function to get the household ID
+        const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
@@ -39,7 +36,7 @@ export function Overview() {
           return
         }
 
-        if (!householdMember) {
+        if (!householdId) {
           setError("No household found")
           setIsLoading(false)
           return
@@ -65,7 +62,7 @@ export function Overview() {
             const { data: transactions, error: txError } = await supabase
               .from("transactions")
               .select("amount")
-              .eq("household_id", householdMember.household_id)
+              .eq("household_id", householdId)
               .gte("transaction_date", month.startDate)
               .lte("transaction_date", month.endDate)
 

@@ -49,13 +49,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Function to fetch user profile
   const fetchProfile = async (userId: string) => {
     try {
-      const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).single()
+      console.log("Fetching profile for user:", userId)
+
+      // Modified to handle the case where a profile might not exist
+      const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle() // Use maybeSingle instead of single to avoid errors when no profile exists
 
       if (error) {
         console.error("Error fetching profile:", error)
         return null
       }
 
+      if (!data) {
+        console.log("No profile found for user:", userId)
+        // Create a default profile if none exists
+        const { data: newProfile, error: createError } = await supabase
+          .from("profiles")
+          .insert({
+            id: userId,
+            name: "New User",
+            avatar_url: null,
+          })
+          .select()
+          .single()
+
+        if (createError) {
+          console.error("Error creating default profile:", createError)
+          return null
+        }
+
+        console.log("Created default profile:", newProfile)
+        return newProfile
+      }
+
+      console.log("Found profile:", data)
       return data
     } catch (error) {
       console.error("Exception fetching profile:", error)
@@ -84,11 +110,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } = await supabase.auth.getSession()
 
       if (session) {
+        console.log("Initial session found:", session.user.email)
         setSession(session)
         setUser(session.user)
 
         const profileData = await fetchProfile(session.user.id)
         setProfile(profileData)
+      } else {
+        console.log("No initial session found")
       }
 
       setIsLoading(false)
@@ -135,13 +164,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     setIsLoading(true)
     try {
+      console.log("Attempting to sign in:", email)
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       })
 
-      if (error) throw error
+      if (error) {
+        console.error("Sign in error:", error)
+        throw error
+      }
 
+      console.log("Sign in successful:", data.user?.email)
       return
     } catch (error) {
       console.error("Error signing in:", error)

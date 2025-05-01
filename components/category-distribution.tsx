@@ -16,36 +16,59 @@ export function CategoryDistribution() {
   const { user } = useAuth()
   const [data, setData] = useState<CategoryData[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchCategoryData = async () => {
       if (!user) return
 
       try {
+        setIsLoading(true)
+        setError(null)
+
         // Get the user's household
-        const { data: householdMember } = await supabase
+        const { data: householdMember, error: householdError } = await supabase
           .from("household_members")
           .select("household_id")
           .eq("user_id", user.id)
           .eq("status", "active")
           .single()
 
-        if (!householdMember) return
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data")
+          return
+        }
+
+        if (!householdMember) {
+          setError("No household found")
+          setIsLoading(false)
+          return
+        }
 
         // Get categories for the household
-        const { data: categories } = await supabase
+        const { data: categories, error: categoriesError } = await supabase
           .from("categories")
           .select("id, name")
           .eq("household_id", householdMember.household_id)
           .eq("type", "expense")
 
-        if (!categories || categories.length === 0) return
+        if (categoriesError) {
+          console.error("Error fetching categories:", categoriesError)
+          setError("Could not fetch categories")
+          return
+        }
+
+        if (!categories || categories.length === 0) {
+          setIsLoading(false)
+          return
+        }
 
         // Get transactions for the current month
         const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()
         const endOfMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString()
 
-        const { data: transactions } = await supabase
+        const { data: transactions, error: txError } = await supabase
           .from("transactions")
           .select("amount, category_id")
           .eq("household_id", householdMember.household_id)
@@ -53,7 +76,16 @@ export function CategoryDistribution() {
           .gte("transaction_date", startOfMonth)
           .lte("transaction_date", endOfMonth)
 
-        if (!transactions) return
+        if (txError) {
+          console.error("Error fetching transactions:", txError)
+          setError("Could not fetch transaction data")
+          return
+        }
+
+        if (!transactions || transactions.length === 0) {
+          setIsLoading(false)
+          return
+        }
 
         // Calculate total for each category
         const categoryTotals = categories
@@ -79,8 +111,9 @@ export function CategoryDistribution() {
         }
 
         setData(categoryTotals)
-      } catch (error) {
-        console.error("Error fetching category data:", error)
+      } catch (err: any) {
+        console.error("Error fetching category data:", err)
+        setError(err.message || "Failed to load chart data")
       } finally {
         setIsLoading(false)
       }
@@ -93,6 +126,10 @@ export function CategoryDistribution() {
 
   if (isLoading) {
     return <div className="flex justify-center items-center h-[300px]">Loading chart data...</div>
+  }
+
+  if (error) {
+    return <div className="flex justify-center items-center h-[300px] text-red-500">Error: {error}</div>
   }
 
   if (data.length === 0) {
@@ -120,7 +157,7 @@ export function CategoryDistribution() {
             <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
           ))}
         </Pie>
-        <Tooltip formatter={(value) => `$${value}`} />
+        <Tooltip formatter={(value) => `$${value.toFixed(2)}`} />
         <Legend />
       </PieChart>
     </ResponsiveContainer>

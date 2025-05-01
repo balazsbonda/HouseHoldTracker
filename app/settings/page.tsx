@@ -15,21 +15,31 @@ import { useToast } from "@/components/ui/use-toast"
 import { Toaster } from "@/components/ui/toaster"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 
-// Type for user
-interface UserType {
+interface HouseholdMember {
   id: string
-  name: string
-  email: string
-  isLoggedIn: boolean
+  user_id: string
+  role: string
+  status: string
+  profiles: {
+    name: string
+    email?: string
+  }
 }
 
 export default function SettingsPage() {
   const router = useRouter()
   const { toast } = useToast()
-  const [user, setUser] = useState<UserType | null>(null)
+  const { user, profile, signOut, refreshProfile } = useAuth()
   const [isLoading, setIsLoading] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
   const [inviteEmail, setInviteEmail] = useState("")
+  const [isInviting, setIsInviting] = useState(false)
+  const [householdId, setHouseholdId] = useState<string | null>(null)
+  const [householdMembers, setHouseholdMembers] = useState<HouseholdMember[]>([])
+  const [error, setError] = useState<string | null>(null)
 
   // Profile form state
   const [profileForm, setProfileForm] = useState({
@@ -37,27 +47,76 @@ export default function SettingsPage() {
     email: "",
   })
 
-  // Household members (mock data)
-  const [householdMembers] = useState([
-    { id: "1", name: "You", email: "you@example.com", role: "Owner", status: "Active" },
-    { id: "2", name: "Your Wife", email: "wife@example.com", role: "Member", status: "Active" },
-  ])
+  useEffect(() => {
+    if (profile) {
+      setProfileForm({
+        name: profile.name,
+        email: user?.email || "",
+      })
+    }
+  }, [profile, user])
 
   useEffect(() => {
-    // In a real app, this would be fetched from an API or auth context
-    const storedUser = localStorage.getItem("user")
-    if (storedUser) {
-      const parsedUser = JSON.parse(storedUser)
-      setUser(parsedUser)
-      setProfileForm({
-        name: parsedUser.name,
-        email: parsedUser.email,
-      })
-    } else {
-      // Redirect to login if not logged in
-      router.push("/auth/login")
+    const fetchHouseholdData = async () => {
+      if (!user) return
+
+      try {
+        setIsLoading(true)
+        setError(null)
+
+        // Get user's household
+        const { data: householdMember, error: householdError } = await supabase
+          .from("household_members")
+          .select("household_id")
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .single()
+
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data")
+          return
+        }
+
+        if (!householdMember) {
+          setError("No household found")
+          setIsLoading(false)
+          return
+        }
+
+        setHouseholdId(householdMember.household_id)
+
+        // Fetch household members
+        const { data: members, error: membersError } = await supabase
+          .from("household_members")
+          .select(`
+            id,
+            user_id,
+            role,
+            status,
+            profiles:user_id(name, email)
+          `)
+          .eq("household_id", householdMember.household_id)
+
+        if (membersError) {
+          console.error("Error fetching household members:", membersError)
+          setError("Could not fetch household members")
+          return
+        }
+
+        if (members) {
+          setHouseholdMembers(members)
+        }
+      } catch (err: any) {
+        console.error("Error in fetchHouseholdData:", err)
+        setError(err.message || "An error occurred while fetching household data")
+      } finally {
+        setIsLoading(false)
+      }
     }
-  }, [router])
+
+    fetchHouseholdData()
+  }, [user])
 
   const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target
@@ -66,74 +125,148 @@ export default function SettingsPage() {
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setIsLoading(true)
+
+    if (!user) return
+
+    setIsSaving(true)
 
     try {
-      // In a real app, this would be an API call to update the user profile
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-
-      // Update local storage for demo purposes
-      if (user) {
-        const updatedUser = {
-          ...user,
+      // Update profile in database
+      const { error } = await supabase
+        .from("profiles")
+        .update({
           name: profileForm.name,
-          email: profileForm.email,
-        }
-        localStorage.setItem("user", JSON.stringify(updatedUser))
-        setUser(updatedUser)
-      }
+        })
+        .eq("id", user.id)
+
+      if (error) throw error
+
+      // Refresh profile data in context
+      await refreshProfile()
 
       toast({
         title: "Profile updated",
         description: "Your profile information has been updated successfully.",
       })
-    } catch (error) {
+    } catch (error: any) {
+      console.error("Error updating profile:", error)
       toast({
         title: "Update failed",
-        description: "There was a problem updating your profile. Please try again.",
+        description: error.message || "There was a problem updating your profile. Please try again.",
         variant: "destructive",
       })
     } finally {
-      setIsLoading(false)
+      setIsSaving(false)
     }
   }
 
   const handleInviteMember = async (e: React.FormEvent) => {
     e.preventDefault()
-    setIsLoading(true)
+
+    if (!user || !householdId) {
+      toast({
+        title: "Error",
+        description: "You must be logged in and have a household to invite members",
+        variant: "destructive",
+      })
+      return
+    }
+
+    if (!inviteEmail || !inviteEmail.includes("@")) {
+      toast({
+        title: "Invalid email",
+        description: "Please enter a valid email address",
+        variant: "destructive",
+      })
+      return
+    }
+
+    setIsInviting(true)
 
     try {
-      // In a real app, this would be an API call to send an invitation
-      await new Promise((resolve) => setTimeout(resolve, 1000))
+      // Check if user exists
+      const { data: existingUser, error: userError } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("email", inviteEmail)
+        .maybeSingle()
 
-      toast({
-        title: "Invitation sent",
-        description: `An invitation has been sent to ${inviteEmail}.`,
+      if (userError) throw userError
+
+      if (!existingUser) {
+        // In a real app, you would send an email invitation here
+        toast({
+          title: "User not found",
+          description: "This user is not registered. In a production app, we would send them an invitation email.",
+        })
+        setInviteEmail("")
+        return
+      }
+
+      // Check if user is already a member
+      const { data: existingMember, error: memberError } = await supabase
+        .from("household_members")
+        .select("id")
+        .eq("household_id", householdId)
+        .eq("user_id", existingUser.id)
+        .maybeSingle()
+
+      if (memberError) throw memberError
+
+      if (existingMember) {
+        toast({
+          title: "Already a member",
+          description: "This user is already a member of your household.",
+          variant: "destructive",
+        })
+        return
+      }
+
+      // Add user to household
+      const { error: inviteError } = await supabase.from("household_members").insert({
+        household_id: householdId,
+        user_id: existingUser.id,
+        role: "member",
+        status: "active", // In a real app, this would be 'invited' until they accept
       })
 
+      if (inviteError) throw inviteError
+
+      toast({
+        title: "Member added",
+        description: `${inviteEmail} has been added to your household.`,
+      })
+
+      // Refresh member list
+      const { data: members } = await supabase
+        .from("household_members")
+        .select(`
+          id,
+          user_id,
+          role,
+          status,
+          profiles:user_id(name, email)
+        `)
+        .eq("household_id", householdId)
+
+      if (members) {
+        setHouseholdMembers(members)
+      }
+
       setInviteEmail("")
-    } catch (error) {
+    } catch (error: any) {
+      console.error("Error inviting member:", error)
       toast({
         title: "Invitation failed",
-        description: "There was a problem sending the invitation. Please try again.",
+        description: error.message || "There was a problem sending the invitation. Please try again.",
         variant: "destructive",
       })
     } finally {
-      setIsLoading(false)
+      setIsInviting(false)
     }
   }
 
-  const handleLogout = () => {
-    // In a real app, this would call an API to log out
-    localStorage.removeItem("user")
-    toast({
-      title: "Logged out",
-      description: "You have been successfully logged out.",
-    })
-    router.push("/auth/login")
-  }
-
-  if (!user) {
+  if (!user || !profile) {
     return <div className="container py-10 text-center">Loading...</div>
   }
 
@@ -150,6 +283,8 @@ export default function SettingsPage() {
             Back to Dashboard
           </Button>
         </div>
+
+        {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4">Error: {error}</div>}
 
         <Tabs defaultValue="profile" className="w-full">
           <TabsList className="grid w-full max-w-md grid-cols-2">
@@ -168,8 +303,8 @@ export default function SettingsPage() {
               <CardHeader>
                 <div className="flex items-center space-x-4">
                   <Avatar className="h-16 w-16">
-                    <AvatarImage src="/placeholder.svg" alt={user.name} />
-                    <AvatarFallback className="text-lg">{user.name.charAt(0)}</AvatarFallback>
+                    <AvatarImage src="/placeholder.svg" alt={profile.name} />
+                    <AvatarFallback className="text-lg">{profile.name.charAt(0)}</AvatarFallback>
                   </Avatar>
                   <div>
                     <CardTitle>Profile Information</CardTitle>
@@ -190,18 +325,19 @@ export default function SettingsPage() {
                       name="email"
                       type="email"
                       value={profileForm.email}
-                      onChange={handleProfileChange}
-                      required
+                      disabled
+                      className="bg-gray-50"
                     />
+                    <p className="text-xs text-muted-foreground">Email cannot be changed</p>
                   </div>
                 </CardContent>
                 <CardFooter className="flex justify-between">
-                  <Button variant="outline" type="button" onClick={handleLogout}>
+                  <Button variant="outline" type="button" onClick={() => signOut()}>
                     <LogOut className="mr-2 h-4 w-4" />
                     Log out
                   </Button>
-                  <Button type="submit" disabled={isLoading}>
-                    {isLoading ? "Saving..." : "Save changes"}
+                  <Button type="submit" disabled={isSaving}>
+                    {isSaving ? "Saving..." : "Save changes"}
                   </Button>
                 </CardFooter>
               </form>
@@ -215,30 +351,48 @@ export default function SettingsPage() {
                 <CardDescription>Manage who has access to your household finances</CardDescription>
               </CardHeader>
               <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Email</TableHead>
-                      <TableHead>Role</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {householdMembers.map((member) => (
-                      <TableRow key={member.id}>
-                        <TableCell className="font-medium">{member.name}</TableCell>
-                        <TableCell>{member.email}</TableCell>
-                        <TableCell>{member.role}</TableCell>
-                        <TableCell>
-                          <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-green-100 text-green-800">
-                            {member.status}
-                          </span>
-                        </TableCell>
+                {isLoading ? (
+                  <div className="text-center py-4">Loading household members...</div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Name</TableHead>
+                        <TableHead>Email</TableHead>
+                        <TableHead>Role</TableHead>
+                        <TableHead>Status</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {householdMembers.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={4} className="text-center py-4 text-muted-foreground">
+                            No household members found
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        householdMembers.map((member) => (
+                          <TableRow key={member.id}>
+                            <TableCell className="font-medium">{member.profiles?.name || "Unknown"}</TableCell>
+                            <TableCell>{member.profiles?.email || "No email"}</TableCell>
+                            <TableCell className="capitalize">{member.role}</TableCell>
+                            <TableCell>
+                              <span
+                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                  member.status === "active"
+                                    ? "bg-green-100 text-green-800"
+                                    : "bg-yellow-100 text-yellow-800"
+                                }`}
+                              >
+                                {member.status}
+                              </span>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                )}
               </CardContent>
             </Card>
 
@@ -260,8 +414,8 @@ export default function SettingsPage() {
                         onChange={(e) => setInviteEmail(e.target.value)}
                         required
                       />
-                      <Button type="submit" disabled={isLoading}>
-                        {isLoading ? "Sending..." : "Send Invite"}
+                      <Button type="submit" disabled={isInviting}>
+                        {isInviting ? "Sending..." : "Send Invite"}
                       </Button>
                     </div>
                   </div>

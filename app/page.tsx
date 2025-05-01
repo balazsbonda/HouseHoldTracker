@@ -31,46 +31,67 @@ export default function Home() {
     savingsRate: 0,
   })
   const [isDataLoading, setIsDataLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const checkConnection = async () => {
-      // Import the function dynamically to avoid issues with SSR
-      const { checkSupabaseConnection } = await import("@/lib/supabase")
-      const result = await checkSupabaseConnection()
-      console.log("Supabase connection check:", result)
-    }
-
-    checkConnection()
-
     const fetchFinancialSummary = async () => {
       if (!user) return
 
       setIsDataLoading(true)
+      setError(null)
+
       try {
         // Get the user's household
-        const { data: householdMember } = await supabase
+        const { data: householdMember, error: householdError } = await supabase
           .from("household_members")
           .select("household_id")
           .eq("user_id", user.id)
           .eq("status", "active")
           .single()
 
-        if (!householdMember) return
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data")
+          return
+        }
 
-        // Get transactions for the household
-        const { data: transactions } = await supabase
+        if (!householdMember) {
+          setError("No household found")
+          setIsDataLoading(false)
+          return
+        }
+
+        // Get transactions for the household for the current month
+        const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()
+        const endOfMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString()
+
+        const { data: transactions, error: txError } = await supabase
           .from("transactions")
           .select("*")
           .eq("household_id", householdMember.household_id)
-          .gte("transaction_date", new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString())
+          .gte("transaction_date", startOfMonth)
+          .lte("transaction_date", endOfMonth)
 
-        if (!transactions) return
+        if (txError) {
+          console.error("Error fetching transactions:", txError)
+          setError("Could not fetch transaction data")
+          return
+        }
+
+        if (!transactions) {
+          setSummary({
+            balance: 0,
+            income: 0,
+            expenses: 0,
+            savingsRate: 0,
+          })
+          setIsDataLoading(false)
+          return
+        }
 
         // Calculate summary
         const income = transactions.filter((t) => t.amount > 0).reduce((sum, t) => sum + t.amount, 0)
-
         const expenses = transactions.filter((t) => t.amount < 0).reduce((sum, t) => sum + Math.abs(t.amount), 0)
-
         const balance = income - expenses
         const savingsRate = income > 0 ? ((income - expenses) / income) * 100 : 0
 
@@ -80,8 +101,9 @@ export default function Home() {
           expenses,
           savingsRate,
         })
-      } catch (error) {
-        console.error("Error fetching financial summary:", error)
+      } catch (err: any) {
+        console.error("Error fetching financial summary:", err)
+        setError(err.message || "Failed to load financial data")
       } finally {
         setIsDataLoading(false)
       }
@@ -114,14 +136,27 @@ export default function Home() {
             </Link>
           </div>
         </div>
+
+        {error ? (
+          <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4 mb-4">
+            Error loading data: {error}
+          </div>
+        ) : null}
+
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Total Balance</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">${summary.balance.toFixed(2)}</div>
-              <p className="text-xs text-muted-foreground">Current month balance</p>
+              {isDataLoading ? (
+                <div className="h-6 bg-gray-200 animate-pulse rounded"></div>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold">${summary.balance.toFixed(2)}</div>
+                  <p className="text-xs text-muted-foreground">Current month balance</p>
+                </>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -129,8 +164,14 @@ export default function Home() {
               <CardTitle className="text-sm font-medium">Income</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">${summary.income.toFixed(2)}</div>
-              <p className="text-xs text-muted-foreground">Current month income</p>
+              {isDataLoading ? (
+                <div className="h-6 bg-gray-200 animate-pulse rounded"></div>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold">${summary.income.toFixed(2)}</div>
+                  <p className="text-xs text-muted-foreground">Current month income</p>
+                </>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -138,8 +179,14 @@ export default function Home() {
               <CardTitle className="text-sm font-medium">Expenses</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">${summary.expenses.toFixed(2)}</div>
-              <p className="text-xs text-muted-foreground">Current month expenses</p>
+              {isDataLoading ? (
+                <div className="h-6 bg-gray-200 animate-pulse rounded"></div>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold">${summary.expenses.toFixed(2)}</div>
+                  <p className="text-xs text-muted-foreground">Current month expenses</p>
+                </>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -147,8 +194,14 @@ export default function Home() {
               <CardTitle className="text-sm font-medium">Savings Rate</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{summary.savingsRate.toFixed(1)}%</div>
-              <p className="text-xs text-muted-foreground">Current month savings rate</p>
+              {isDataLoading ? (
+                <div className="h-6 bg-gray-200 animate-pulse rounded"></div>
+              ) : (
+                <>
+                  <div className="text-2xl font-bold">{summary.savingsRate.toFixed(1)}%</div>
+                  <p className="text-xs text-muted-foreground">Current month savings rate</p>
+                </>
+              )}
             </CardContent>
           </Card>
         </div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Edit, Plus, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -20,32 +20,98 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { toast } from "@/components/ui/use-toast"
 import { Toaster } from "@/components/ui/toaster"
+import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 
-// Sample category data
-const initialCategories = [
-  { id: "1", name: "Groceries", type: "expense" },
-  { id: "2", name: "Utilities", type: "expense" },
-  { id: "3", name: "Rent", type: "expense" },
-  { id: "4", name: "Entertainment", type: "expense" },
-  { id: "5", name: "Transportation", type: "expense" },
-  { id: "6", name: "Salary", type: "income" },
-  { id: "7", name: "Bonus", type: "income" },
-  { id: "8", name: "Interest", type: "income" },
-]
+interface Category {
+  id: string
+  name: string
+  type: "expense" | "income"
+}
 
 export default function CategoriesPage() {
-  const [categories, setCategories] = useState(initialCategories)
+  const { user } = useAuth()
+  const [categories, setCategories] = useState<Category[]>([])
   const [newCategory, setNewCategory] = useState({ name: "", type: "expense" })
-  const [editCategory, setEditCategory] = useState<null | { id: string; name: string; type: string }>(null)
+  const [editCategory, setEditCategory] = useState<Category | null>(null)
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [categoryToDelete, setCategoryToDelete] = useState<string | null>(null)
   const [filter, setFilter] = useState("all")
+  const [isLoading, setIsLoading] = useState(true)
+  const [householdId, setHouseholdId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const fetchCategories = async () => {
+      if (!user) return
+
+      try {
+        setIsLoading(true)
+        setError(null)
+
+        // Get user's household
+        const { data: householdMember, error: householdError } = await supabase
+          .from("household_members")
+          .select("household_id")
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .single()
+
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data")
+          return
+        }
+
+        if (!householdMember) {
+          setError("No household found")
+          setIsLoading(false)
+          return
+        }
+
+        setHouseholdId(householdMember.household_id)
+
+        // Fetch categories
+        const { data, error: categoriesError } = await supabase
+          .from("categories")
+          .select("*")
+          .eq("household_id", householdMember.household_id)
+          .order("name")
+
+        if (categoriesError) {
+          console.error("Error fetching categories:", categoriesError)
+          setError("Could not fetch categories")
+          return
+        }
+
+        if (data) {
+          setCategories(data)
+        }
+      } catch (err: any) {
+        console.error("Error in fetchCategories:", err)
+        setError(err.message || "An error occurred while fetching categories")
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    fetchCategories()
+  }, [user])
 
   const filteredCategories = categories.filter((category) => filter === "all" || category.type === filter)
 
-  const handleAddCategory = () => {
+  const handleAddCategory = async () => {
+    if (!user || !householdId) {
+      toast({
+        title: "Error",
+        description: "You must be logged in to add categories",
+        variant: "destructive",
+      })
+      return
+    }
+
     if (newCategory.name.trim() === "") {
       toast({
         title: "Error",
@@ -55,19 +121,51 @@ export default function CategoriesPage() {
       return
     }
 
-    const id = Math.random().toString(36).substring(2, 9)
-    setCategories([...categories, { id, ...newCategory }])
-    setNewCategory({ name: "", type: "expense" })
-    setIsAddDialogOpen(false)
+    try {
+      const { data, error } = await supabase
+        .from("categories")
+        .insert({
+          household_id: householdId,
+          name: newCategory.name.trim(),
+          type: newCategory.type,
+        })
+        .select()
 
-    toast({
-      title: "Category added",
-      description: `${newCategory.name} has been added to your categories.`,
-    })
+      if (error) {
+        if (error.code === "23505") {
+          toast({
+            title: "Error",
+            description: "A category with this name already exists",
+            variant: "destructive",
+          })
+        } else {
+          throw error
+        }
+        return
+      }
+
+      if (data) {
+        setCategories([...categories, data[0]])
+        setNewCategory({ name: "", type: "expense" })
+        setIsAddDialogOpen(false)
+
+        toast({
+          title: "Category added",
+          description: `${newCategory.name} has been added to your categories.`,
+        })
+      }
+    } catch (error: any) {
+      console.error("Error adding category:", error)
+      toast({
+        title: "Error",
+        description: error.message || "Failed to add category. Please try again.",
+        variant: "destructive",
+      })
+    }
   }
 
-  const handleEditCategory = () => {
-    if (!editCategory) return
+  const handleEditCategory = async () => {
+    if (!editCategory || !householdId) return
 
     if (editCategory.name.trim() === "") {
       toast({
@@ -78,25 +176,109 @@ export default function CategoriesPage() {
       return
     }
 
-    setCategories(categories.map((category) => (category.id === editCategory.id ? editCategory : category)))
-    setIsEditDialogOpen(false)
+    try {
+      const { data, error } = await supabase
+        .from("categories")
+        .update({
+          name: editCategory.name.trim(),
+          type: editCategory.type,
+        })
+        .eq("id", editCategory.id)
+        .eq("household_id", householdId)
+        .select()
 
-    toast({
-      title: "Category updated",
-      description: `${editCategory.name} has been updated.`,
-    })
+      if (error) {
+        if (error.code === "23505") {
+          toast({
+            title: "Error",
+            description: "A category with this name already exists",
+            variant: "destructive",
+          })
+        } else {
+          throw error
+        }
+        return
+      }
+
+      if (data) {
+        setCategories(categories.map((category) => (category.id === editCategory.id ? data[0] : category)))
+        setIsEditDialogOpen(false)
+
+        toast({
+          title: "Category updated",
+          description: `${editCategory.name} has been updated.`,
+        })
+      }
+    } catch (error: any) {
+      console.error("Error updating category:", error)
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update category. Please try again.",
+        variant: "destructive",
+      })
+    }
   }
 
-  const handleDeleteCategory = () => {
-    if (!categoryToDelete) return
+  const handleDeleteCategory = async () => {
+    if (!categoryToDelete || !householdId) return
 
-    setCategories(categories.filter((category) => category.id !== categoryToDelete))
-    setIsDeleteDialogOpen(false)
+    try {
+      // Check if category is used in transactions
+      const { count, error: countError } = await supabase
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("category_id", categoryToDelete)
 
-    toast({
-      title: "Category deleted",
-      description: "The category has been deleted.",
-    })
+      if (countError) {
+        throw countError
+      }
+
+      if (count && count > 0) {
+        // Category is used in transactions, show warning
+        const confirmDelete = window.confirm(
+          `This category is used in ${count} transactions. Deleting it will remove the category from these transactions. Are you sure you want to continue?`,
+        )
+
+        if (!confirmDelete) {
+          setIsDeleteDialogOpen(false)
+          return
+        }
+
+        // Update transactions to remove category
+        const { error: updateError } = await supabase
+          .from("transactions")
+          .update({ category_id: null })
+          .eq("category_id", categoryToDelete)
+
+        if (updateError) {
+          throw updateError
+        }
+      }
+
+      // Delete the category
+      const { error } = await supabase
+        .from("categories")
+        .delete()
+        .eq("id", categoryToDelete)
+        .eq("household_id", householdId)
+
+      if (error) throw error
+
+      setCategories(categories.filter((category) => category.id !== categoryToDelete))
+      setIsDeleteDialogOpen(false)
+
+      toast({
+        title: "Category deleted",
+        description: "The category has been deleted.",
+      })
+    } catch (error: any) {
+      console.error("Error deleting category:", error)
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete category. Please try again.",
+        variant: "destructive",
+      })
+    }
   }
 
   return (
@@ -138,7 +320,7 @@ export default function CategoriesPage() {
                 </Label>
                 <Select
                   value={newCategory.type}
-                  onValueChange={(value) => setNewCategory({ ...newCategory, type: value })}
+                  onValueChange={(value) => setNewCategory({ ...newCategory, type: value as "expense" | "income" })}
                 >
                   <SelectTrigger className="col-span-3">
                     <SelectValue placeholder="Select type" />
@@ -159,6 +341,8 @@ export default function CategoriesPage() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4 mb-4">Error: {error}</div>}
 
       <Card>
         <CardHeader>
@@ -189,7 +373,13 @@ export default function CategoriesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredCategories.length === 0 ? (
+              {isLoading ? (
+                <TableRow>
+                  <TableCell colSpan={3} className="text-center py-6">
+                    Loading categories...
+                  </TableCell>
+                </TableRow>
+              ) : filteredCategories.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={3} className="text-center py-6 text-muted-foreground">
                     No categories found. Add a new category to get started.
@@ -260,7 +450,7 @@ export default function CategoriesPage() {
                 </Label>
                 <Select
                   value={editCategory.type}
-                  onValueChange={(value) => setEditCategory({ ...editCategory, type: value })}
+                  onValueChange={(value) => setEditCategory({ ...editCategory, type: value as "expense" | "income" })}
                 >
                   <SelectTrigger className="col-span-3">
                     <SelectValue placeholder="Select type" />

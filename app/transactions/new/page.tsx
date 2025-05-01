@@ -39,25 +39,39 @@ export default function NewTransactionPage() {
       if (!user) return
 
       try {
+        console.log("Fetching household for user:", user.id)
         // Get user's household
-        const { data: householdMember } = await supabase
+        const { data: householdMember, error: householdError } = await supabase
           .from("household_members")
           .select("household_id")
           .eq("user_id", user.id)
           .eq("status", "active")
           .single()
 
+        if (householdError) {
+          console.error("Error fetching household:", householdError)
+          return
+        }
+
         if (householdMember) {
+          console.log("Found household:", householdMember.household_id)
           setHouseholdId(householdMember.household_id)
 
           // Fetch categories
-          const { data: categoriesData } = await supabase
+          const { data: categoriesData, error: categoriesError } = await supabase
             .from("categories")
             .select("*")
             .eq("household_id", householdMember.household_id)
             .eq("type", transactionType)
+            .order("name")
+
+          if (categoriesError) {
+            console.error("Error fetching categories:", categoriesError)
+            return
+          }
 
           if (categoriesData) {
+            console.log("Found categories:", categoriesData.length)
             setCategories(categoriesData)
             // Set default category if available
             if (categoriesData.length > 0) {
@@ -75,7 +89,9 @@ export default function NewTransactionPage() {
       }
     }
 
-    fetchData()
+    if (user) {
+      fetchData()
+    }
   }, [user, transactionType])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -102,11 +118,19 @@ export default function NewTransactionPage() {
     setIsLoading(true)
 
     try {
+      console.log("Adding transaction with data:", {
+        household_id: householdId,
+        category_id: formData.categoryId || null,
+        created_by: user.id,
+        description: formData.description,
+        amount: transactionType === "expense" ? -Math.abs(Number(formData.amount)) : Math.abs(Number(formData.amount)),
+        transaction_date: formData.date,
+        notes: formData.notes || null,
+      })
+
       // Calculate amount based on transaction type
       const amount =
-        transactionType === "expense"
-          ? -Math.abs(Number.parseFloat(formData.amount))
-          : Math.abs(Number.parseFloat(formData.amount))
+        transactionType === "expense" ? -Math.abs(Number(formData.amount)) : Math.abs(Number(formData.amount))
 
       // Insert transaction
       const { data, error } = await supabase
@@ -122,7 +146,10 @@ export default function NewTransactionPage() {
         })
         .select()
 
-      if (error) throw error
+      if (error) {
+        console.error("Error adding transaction:", error)
+        throw error
+      }
 
       console.log("Transaction added:", data)
 
@@ -135,11 +162,11 @@ export default function NewTransactionPage() {
       setTimeout(() => {
         router.push("/transactions")
       }, 1500)
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error adding transaction:", error)
       toast({
         title: "Error",
-        description: "Failed to add transaction. Please try again.",
+        description: error.message || "Failed to add transaction. Please try again.",
         variant: "destructive",
       })
     } finally {

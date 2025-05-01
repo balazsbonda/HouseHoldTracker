@@ -22,6 +22,7 @@ interface AuthContextType {
   signUp: (email: string, password: string, name: string) => Promise<void>
   signOut: () => Promise<void>
   isLoading: boolean
+  refreshProfile: () => Promise<void>
 }
 
 // Create the AuthContext
@@ -45,47 +46,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
 
+  // Function to fetch user profile
+  const fetchProfile = async (userId: string) => {
+    try {
+      const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).single()
+
+      if (error) {
+        console.error("Error fetching profile:", error)
+        return null
+      }
+
+      return data
+    } catch (error) {
+      console.error("Exception fetching profile:", error)
+      return null
+    }
+  }
+
+  // Function to refresh profile data
+  const refreshProfile = async () => {
+    if (!user) return
+
+    const profileData = await fetchProfile(user.id)
+    if (profileData) {
+      setProfile(profileData)
+    }
+  }
+
   // Check if user is logged in on mount and set up auth listener
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
+    const initializeAuth = async () => {
+      setIsLoading(true)
 
-      if (session?.user) {
-        // Fetch user profile
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single()
-          .then(({ data }) => {
-            setProfile(data)
-            setIsLoading(false)
-          })
-      } else {
-        setIsLoading(false)
+      // Get initial session
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+
+      if (session) {
+        setSession(session)
+        setUser(session.user)
+
+        const profileData = await fetchProfile(session.user.id)
+        setProfile(profileData)
       }
-    })
+
+      setIsLoading(false)
+    }
+
+    initializeAuth()
 
     // Set up auth listener
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
       console.log("Auth state changed:", event, session?.user?.email)
+
       setSession(session)
       setUser(session?.user ?? null)
 
       if (session?.user) {
-        // Fetch user profile when auth state changes
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single()
-          .then(({ data }) => {
-            setProfile(data)
-          })
+        const profileData = await fetchProfile(session.user.id)
+        setProfile(profileData)
       } else {
         setProfile(null)
       }
@@ -113,19 +135,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     setIsLoading(true)
     try {
-      console.log("Attempting to sign in:", email)
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       })
 
-      if (error) {
-        console.error("Sign in error:", error)
-        throw error
-      }
+      if (error) throw error
 
-      console.log("Sign in successful:", data)
-      return data
+      return
     } catch (error) {
       console.error("Error signing in:", error)
       throw error
@@ -141,6 +158,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
+        options: {
+          data: {
+            full_name: name,
+          },
+        },
       })
 
       if (error) throw error
@@ -209,6 +231,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const { error } = await supabase.auth.signOut()
       if (error) throw error
+
+      // Clear state
+      setUser(null)
+      setProfile(null)
+      setSession(null)
+
       router.push("/auth/login")
     } catch (error) {
       console.error("Error signing out:", error)
@@ -227,6 +255,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signUp,
         signOut,
         isLoading,
+        refreshProfile,
       }}
     >
       {children}

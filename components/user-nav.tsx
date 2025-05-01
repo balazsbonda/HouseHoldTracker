@@ -19,7 +19,11 @@ import { useAuth } from "@/components/auth-provider"
 export function UserNav() {
   const { user, profile, signOut } = useAuth()
 
+  console.log("UserNav rendering with user:", user?.email)
+  console.log("UserNav rendering with profile:", profile?.name)
+
   if (!user || !profile) {
+    console.log("No user or profile, showing sign in button")
     return (
       <Link href="/auth/login">
         <Button variant="outline" size="sm">

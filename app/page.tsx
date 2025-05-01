@@ -33,6 +33,15 @@ export default function Home() {
   const [isDataLoading, setIsDataLoading] = useState(true)
 
   useEffect(() => {
+    const checkConnection = async () => {
+      // Import the function dynamically to avoid issues with SSR
+      const { checkSupabaseConnection } = await import("@/lib/supabase")
+      const result = await checkSupabaseConnection()
+      console.log("Supabase connection check:", result)
+    }
+
+    checkConnection()
+
     const fetchFinancialSummary = async () => {
       if (!user) return
 

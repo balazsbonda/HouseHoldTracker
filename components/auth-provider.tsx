@@ -47,42 +47,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Check if user is logged in on mount and set up auth listener
   useEffect(() => {
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    // Get initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session)
       setUser(session?.user ?? null)
 
       if (session?.user) {
-        const { data } = await supabase.from("profiles").select("*").eq("id", session.user.id).single()
+        // Fetch user profile
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", session.user.id)
+          .single()
+          .then(({ data }) => {
+            setProfile(data)
+            setIsLoading(false)
+          })
+      } else {
+        setIsLoading(false)
+      }
+    })
 
-        setProfile(data)
+    // Set up auth listener
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log("Auth state changed:", event, session?.user?.email)
+      setSession(session)
+      setUser(session?.user ?? null)
+
+      if (session?.user) {
+        // Fetch user profile when auth state changes
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", session.user.id)
+          .single()
+          .then(({ data }) => {
+            setProfile(data)
+          })
       } else {
         setProfile(null)
       }
-
-      setIsLoading(false)
     })
-
-    // Initial session check
-    const initializeAuth = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
-
-      if (session) {
-        setSession(session)
-        setUser(session.user)
-
-        const { data } = await supabase.from("profiles").select("*").eq("id", session.user.id).single()
-
-        setProfile(data)
-      }
-
-      setIsLoading(false)
-    }
-
-    initializeAuth()
 
     return () => {
       subscription.unsubscribe()
@@ -106,12 +113,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async (email: string, password: string) => {
     setIsLoading(true)
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      console.log("Attempting to sign in:", email)
+      const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       })
 
-      if (error) throw error
+      if (error) {
+        console.error("Sign in error:", error)
+        throw error
+      }
+
+      console.log("Sign in successful:", data)
+      return data
     } catch (error) {
       console.error("Error signing in:", error)
       throw error

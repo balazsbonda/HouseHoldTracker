@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Plus } from "lucide-react"
 
@@ -15,23 +15,183 @@ import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { toast } from "@/components/ui/use-toast"
 import { Toaster } from "@/components/ui/toaster"
+import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 
 export default function NewTransactionPage() {
   const router = useRouter()
+  const { user } = useAuth()
   const [showNewCategory, setShowNewCategory] = useState(false)
   const [transactionType, setTransactionType] = useState("expense")
+  const [isLoading, setIsLoading] = useState(false)
+  const [categories, setCategories] = useState<any[]>([])
+  const [householdId, setHouseholdId] = useState<string | null>(null)
+  const [formData, setFormData] = useState({
+    amount: "",
+    description: "",
+    date: new Date().toISOString().split("T")[0],
+    categoryId: "",
+    notes: "",
+  })
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    const fetchData = async () => {
+      if (!user) return
+
+      try {
+        // Get user's household
+        const { data: householdMember } = await supabase
+          .from("household_members")
+          .select("household_id")
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .single()
+
+        if (householdMember) {
+          setHouseholdId(householdMember.household_id)
+
+          // Fetch categories
+          const { data: categoriesData } = await supabase
+            .from("categories")
+            .select("*")
+            .eq("household_id", householdMember.household_id)
+            .eq("type", transactionType)
+
+          if (categoriesData) {
+            setCategories(categoriesData)
+            // Set default category if available
+            if (categoriesData.length > 0) {
+              setFormData((prev) => ({ ...prev, categoryId: categoriesData[0].id }))
+            }
+          }
+        }
+      } catch (error) {
+        console.error("Error fetching data:", error)
+        toast({
+          title: "Error",
+          description: "Failed to load categories. Please try again.",
+          variant: "destructive",
+        })
+      }
+    }
+
+    fetchData()
+  }, [user, transactionType])
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const { id, value } = e.target
+    setFormData((prev) => ({ ...prev, [id]: value }))
+  }
+
+  const handleSelectChange = (id: string, value: string) => {
+    setFormData((prev) => ({ ...prev, [id]: value }))
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    toast({
-      title: "Transaction added",
-      description: "Your transaction has been successfully recorded.",
-    })
 
-    // In a real app, we would save the transaction to the database here
-    setTimeout(() => {
-      router.push("/")
-    }, 1500)
+    if (!user || !householdId) {
+      toast({
+        title: "Error",
+        description: "You must be logged in to add transactions.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    setIsLoading(true)
+
+    try {
+      // Calculate amount based on transaction type
+      const amount =
+        transactionType === "expense"
+          ? -Math.abs(Number.parseFloat(formData.amount))
+          : Math.abs(Number.parseFloat(formData.amount))
+
+      // Insert transaction
+      const { data, error } = await supabase
+        .from("transactions")
+        .insert({
+          household_id: householdId,
+          category_id: formData.categoryId || null,
+          created_by: user.id,
+          description: formData.description,
+          amount: amount,
+          transaction_date: formData.date,
+          notes: formData.notes || null,
+        })
+        .select()
+
+      if (error) throw error
+
+      console.log("Transaction added:", data)
+
+      toast({
+        title: "Transaction added",
+        description: "Your transaction has been successfully recorded.",
+      })
+
+      // Navigate back after success
+      setTimeout(() => {
+        router.push("/transactions")
+      }, 1500)
+    } catch (error) {
+      console.error("Error adding transaction:", error)
+      toast({
+        title: "Error",
+        description: "Failed to add transaction. Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleAddCategory = async () => {
+    if (!user || !householdId) return
+
+    const newCategoryName = (document.getElementById("new-category") as HTMLInputElement)?.value
+
+    if (!newCategoryName || newCategoryName.trim() === "") {
+      toast({
+        title: "Error",
+        description: "Category name cannot be empty",
+        variant: "destructive",
+      })
+      return
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from("categories")
+        .insert({
+          household_id: householdId,
+          name: newCategoryName.trim(),
+          type: transactionType,
+        })
+        .select()
+
+      if (error) throw error
+
+      if (data) {
+        // Add new category to list and select it
+        setCategories((prev) => [...prev, data[0]])
+        setFormData((prev) => ({ ...prev, categoryId: data[0].id }))
+        setShowNewCategory(false)
+
+        toast({
+          title: "Category added",
+          description: "Your new category has been created.",
+        })
+      }
+    } catch (error) {
+      console.error("Error adding category:", error)
+      toast({
+        title: "Error",
+        description: "Failed to add category. Please try again.",
+        variant: "destructive",
+      })
+    }
   }
 
   return (
@@ -51,7 +211,12 @@ export default function NewTransactionPage() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label>Transaction Type</Label>
-              <RadioGroup defaultValue="expense" className="flex space-x-4" onValueChange={setTransactionType}>
+              <RadioGroup
+                defaultValue="expense"
+                className="flex space-x-4"
+                value={transactionType}
+                onValueChange={setTransactionType}
+              >
                 <div className="flex items-center space-x-2">
                   <RadioGroupItem value="expense" id="expense" />
                   <Label htmlFor="expense">Expense</Label>
@@ -67,23 +232,39 @@ export default function NewTransactionPage() {
               <Label htmlFor="amount">Amount</Label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2">$</span>
-                <Input id="amount" type="number" step="0.01" min="0.01" placeholder="0.00" className="pl-8" required />
+                <Input
+                  id="amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="0.00"
+                  className="pl-8"
+                  required
+                  value={formData.amount}
+                  onChange={handleChange}
+                />
               </div>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="description">Description</Label>
-              <Input id="description" placeholder="What was this for?" required />
+              <Input
+                id="description"
+                placeholder="What was this for?"
+                required
+                value={formData.description}
+                onChange={handleChange}
+              />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="date">Date</Label>
-              <Input id="date" type="date" defaultValue={new Date().toISOString().split("T")[0]} required />
+              <Input id="date" type="date" required value={formData.date} onChange={handleChange} />
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label htmlFor="category">Category</Label>
+                <Label htmlFor="categoryId">Category</Label>
                 <Button type="button" variant="ghost" size="sm" onClick={() => setShowNewCategory(!showNewCategory)}>
                   <Plus className="h-4 w-4 mr-1" />
                   New Category
@@ -103,50 +284,27 @@ export default function NewTransactionPage() {
                     >
                       Cancel
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="w-full"
-                      onClick={() => {
-                        toast({
-                          title: "Category added",
-                          description: "Your new category has been created.",
-                        })
-                        setShowNewCategory(false)
-                      }}
-                    >
+                    <Button type="button" size="sm" className="w-full" onClick={handleAddCategory}>
                       Add Category
                     </Button>
                   </div>
                 </div>
               ) : (
-                <Select defaultValue={transactionType === "income" ? "income" : "groceries"}>
+                <Select value={formData.categoryId} onValueChange={(value) => handleSelectChange("categoryId", value)}>
                   <SelectTrigger>
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent>
-                    {transactionType === "expense" ? (
-                      <>
-                        <SelectItem value="groceries">Groceries</SelectItem>
-                        <SelectItem value="utilities">Utilities</SelectItem>
-                        <SelectItem value="rent">Rent/Mortgage</SelectItem>
-                        <SelectItem value="entertainment">Entertainment</SelectItem>
-                        <SelectItem value="dining">Dining Out</SelectItem>
-                        <SelectItem value="transportation">Transportation</SelectItem>
-                        <SelectItem value="healthcare">Healthcare</SelectItem>
-                        <SelectItem value="education">Education</SelectItem>
-                        <SelectItem value="shopping">Shopping</SelectItem>
-                        <SelectItem value="other">Other</SelectItem>
-                      </>
+                    {categories.length === 0 ? (
+                      <SelectItem value="none" disabled>
+                        No categories available
+                      </SelectItem>
                     ) : (
-                      <>
-                        <SelectItem value="income">Salary/Wages</SelectItem>
-                        <SelectItem value="bonus">Bonus</SelectItem>
-                        <SelectItem value="gift">Gift</SelectItem>
-                        <SelectItem value="interest">Interest/Dividends</SelectItem>
-                        <SelectItem value="refund">Refund</SelectItem>
-                        <SelectItem value="other-income">Other Income</SelectItem>
-                      </>
+                      categories.map((category) => (
+                        <SelectItem key={category.id} value={category.id}>
+                          {category.name}
+                        </SelectItem>
+                      ))
                     )}
                   </SelectContent>
                 </Select>
@@ -155,12 +313,17 @@ export default function NewTransactionPage() {
 
             <div className="space-y-2">
               <Label htmlFor="notes">Notes (Optional)</Label>
-              <Textarea id="notes" placeholder="Any additional details..." />
+              <Textarea
+                id="notes"
+                placeholder="Any additional details..."
+                value={formData.notes}
+                onChange={handleChange}
+              />
             </div>
           </CardContent>
           <CardFooter>
-            <Button type="submit" className="w-full">
-              Save Transaction
+            <Button type="submit" className="w-full" disabled={isLoading}>
+              {isLoading ? "Saving..." : "Save Transaction"}
             </Button>
           </CardFooter>
         </form>

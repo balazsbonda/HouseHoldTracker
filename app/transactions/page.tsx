@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import Link from "next/link"
 import { ArrowDownIcon, ArrowUpIcon, PlusCircle } from "lucide-react"
 
@@ -10,6 +10,10 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+
+// Add these imports at the top
+import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 
 // Sample transaction data
 const allTransactions = [
@@ -96,18 +100,73 @@ const allTransactions = [
 ]
 
 export default function TransactionsPage() {
+  // Add these state variables inside the component
+  const { user } = useAuth()
+  const [isLoading, setIsLoading] = useState(true)
+  const [transactions, setTransactions] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState("")
   const [typeFilter, setTypeFilter] = useState("all")
   const [categoryFilter, setcategoryFilter] = useState("all")
   const [dateFilter, setDateFilter] = useState("all")
 
-  // Filter transactions based on search and filters
-  const filteredTransactions = allTransactions.filter((transaction) => {
+  // Add this useEffect to fetch transactions
+  useEffect(() => {
+    const fetchTransactions = async () => {
+      if (!user) return
+
+      try {
+        setIsLoading(true)
+
+        // Get user's household
+        const { data: householdMember } = await supabase
+          .from("household_members")
+          .select("household_id")
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .single()
+
+        if (!householdMember) {
+          setIsLoading(false)
+          return
+        }
+
+        // Fetch transactions
+        const { data } = await supabase
+          .from("transactions")
+          .select(`
+          id,
+          description,
+          amount,
+          transaction_date,
+          category:category_id(name),
+          profiles:created_by(name)
+        `)
+          .eq("household_id", householdMember.household_id)
+          .order("transaction_date", { ascending: false })
+
+        if (data) {
+          console.log("Fetched transactions:", data)
+          setTransactions(data)
+        }
+      } catch (error) {
+        console.error("Error fetching transactions:", error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    if (user) {
+      fetchTransactions()
+    }
+  }, [user])
+
+  // Replace the filteredTransactions variable with this
+  const filteredTransactions = transactions.filter((transaction) => {
     // Search filter
     const matchesSearch =
       transaction.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      transaction.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      transaction.user.toLowerCase().includes(searchTerm.toLowerCase())
+      (transaction.category?.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (transaction.profiles?.name || "").toLowerCase().includes(searchTerm.toLowerCase())
 
     // Type filter
     const matchesType =
@@ -116,10 +175,7 @@ export default function TransactionsPage() {
       (typeFilter === "income" && transaction.amount > 0)
 
     // Category filter
-    const matchesCategory = categoryFilter === "all" || transaction.category === categoryFilter
-
-    // Date filter - simplified for demo
-    // In a real app, we would implement proper date range filtering
+    const matchesCategory = categoryFilter === "all" || transaction.category?.name === categoryFilter
 
     return matchesSearch && matchesType && matchesCategory
   })
@@ -217,7 +273,13 @@ export default function TransactionsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredTransactions.length === 0 ? (
+              {isLoading ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center py-6">
+                    Loading transactions...
+                  </TableCell>
+                </TableRow>
+              ) : filteredTransactions.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
                     No transactions found. Try adjusting your filters or add a new transaction.
@@ -226,10 +288,14 @@ export default function TransactionsPage() {
               ) : (
                 filteredTransactions.map((transaction) => (
                   <TableRow key={transaction.id}>
-                    <TableCell className="font-medium">{transaction.date}</TableCell>
+                    <TableCell className="font-medium">
+                      {new Date(transaction.transaction_date).toLocaleDateString()}
+                    </TableCell>
                     <TableCell>{transaction.description}</TableCell>
                     <TableCell>
-                      <Badge variant={transaction.amount > 0 ? "outline" : "secondary"}>{transaction.category}</Badge>
+                      <Badge variant={transaction.amount > 0 ? "outline" : "secondary"}>
+                        {transaction.category?.name || "Uncategorized"}
+                      </Badge>
                     </TableCell>
                     <TableCell className={transaction.amount > 0 ? "text-green-600" : "text-red-600"}>
                       <div className="flex items-center">
@@ -241,7 +307,7 @@ export default function TransactionsPage() {
                         ${Math.abs(transaction.amount).toFixed(2)}
                       </div>
                     </TableCell>
-                    <TableCell>{transaction.user}</TableCell>
+                    <TableCell>{transaction.profiles?.name || "Unknown"}</TableCell>
                   </TableRow>
                 ))
               )}

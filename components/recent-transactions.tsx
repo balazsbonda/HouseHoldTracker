@@ -13,12 +13,10 @@ interface Transaction {
   description: string
   amount: number
   transaction_date: string
-  category: {
-    name: string
-  } | null
-  profiles: {
-    name: string
-  }
+  category_id: string | null
+  category_name: string | null
+  created_by: string
+  creator_name: string | null
 }
 
 export function RecentTransactions() {
@@ -57,16 +55,16 @@ export function RecentTransactions() {
 
         console.log("Found household ID:", householdId)
 
-        // Get recent transactions for the household
-        const { data, error: transactionsError } = await supabase
+        // Fetch transactions with a simpler query
+        const { data: transactionsData, error: transactionsError } = await supabase
           .from("transactions")
           .select(`
             id,
             description,
             amount,
             transaction_date,
-            category:category_id(name),
-            profiles:created_by(name)
+            category_id,
+            created_by
           `)
           .eq("household_id", householdId)
           .order("transaction_date", { ascending: false })
@@ -78,13 +76,50 @@ export function RecentTransactions() {
           return
         }
 
-        if (data) {
-          console.log("Fetched recent transactions:", data.length)
-          setTransactions(data)
-        } else {
+        if (!transactionsData || transactionsData.length === 0) {
           console.log("No recent transactions found")
           setTransactions([])
+          setIsLoading(false)
+          return
         }
+
+        console.log("Fetched recent transactions:", transactionsData.length)
+
+        // Get category names
+        const categoryIds = transactionsData.map((t) => t.category_id).filter((id) => id !== null) as string[]
+
+        const { data: categoryDetails } = await supabase
+          .from("categories")
+          .select("id, name")
+          .in("id", categoryIds.length > 0 ? categoryIds : ["00000000-0000-0000-0000-000000000000"])
+
+        const categoryMap = new Map()
+        if (categoryDetails) {
+          categoryDetails.forEach((cat) => {
+            categoryMap.set(cat.id, cat.name)
+          })
+        }
+
+        // Get creator names
+        const creatorIds = [...new Set(transactionsData.map((t) => t.created_by))]
+
+        const { data: creatorDetails } = await supabase.from("profiles").select("id, name").in("id", creatorIds)
+
+        const creatorMap = new Map()
+        if (creatorDetails) {
+          creatorDetails.forEach((profile) => {
+            creatorMap.set(profile.id, profile.name)
+          })
+        }
+
+        // Combine the data
+        const enrichedTransactions = transactionsData.map((transaction) => ({
+          ...transaction,
+          category_name: transaction.category_id ? categoryMap.get(transaction.category_id) : null,
+          creator_name: creatorMap.get(transaction.created_by) || "Unknown",
+        }))
+
+        setTransactions(enrichedTransactions)
       } catch (error: any) {
         console.error("Error fetching transactions:", error)
         setError(error.message || "An error occurred while fetching transactions")
@@ -132,7 +167,7 @@ export function RecentTransactions() {
             <TableCell>{transaction.description}</TableCell>
             <TableCell>
               <Badge variant={transaction.amount > 0 ? "outline" : "secondary"}>
-                {transaction.category?.name || "Uncategorized"}
+                {transaction.category_name || "Uncategorized"}
               </Badge>
             </TableCell>
             <TableCell className={transaction.amount > 0 ? "text-green-600" : "text-red-600"}>
@@ -145,7 +180,7 @@ export function RecentTransactions() {
                 ${Math.abs(Number(transaction.amount)).toFixed(2)}
               </div>
             </TableCell>
-            <TableCell>{transaction.profiles?.name || "Unknown"}</TableCell>
+            <TableCell>{transaction.creator_name}</TableCell>
           </TableRow>
         ))}
       </TableBody>

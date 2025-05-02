@@ -83,9 +83,11 @@ export function Overview() {
               }
             }
 
-            const income = transactions.filter((t) => t.amount > 0).reduce((sum, t) => sum + t.amount, 0)
+            const income = transactions.filter((t) => t.amount > 0).reduce((sum, t) => sum + Number(t.amount), 0)
 
-            const expenses = transactions.filter((t) => t.amount < 0).reduce((sum, t) => sum + Math.abs(t.amount), 0)
+            const expenses = transactions
+              .filter((t) => t.amount < 0)
+              .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0)
 
             return {
               name: month.name,

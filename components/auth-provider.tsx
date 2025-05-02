@@ -23,6 +23,7 @@ interface AuthContextType {
   signOut: () => Promise<void>
   isLoading: boolean
   refreshProfile: () => Promise<void>
+  refreshSession: () => Promise<void>
 }
 
 // Create the AuthContext
@@ -99,6 +100,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  // Function to refresh session
+  const refreshSession = async () => {
+    try {
+      console.log("Refreshing session...")
+      const {
+        data: { session },
+        error,
+      } = await supabase.auth.getSession()
+
+      if (error) {
+        console.error("Error refreshing session:", error)
+        return
+      }
+
+      if (session) {
+        console.log("Session refreshed successfully:", session.user.email)
+        setSession(session)
+        setUser(session.user)
+
+        // Also refresh profile
+        const profileData = await fetchProfile(session.user.id)
+        if (profileData) {
+          setProfile(profileData)
+        }
+      } else {
+        console.log("No session found during refresh")
+        setSession(null)
+        setUser(null)
+        setProfile(null)
+      }
+    } catch (error) {
+      console.error("Exception refreshing session:", error)
+    }
+  }
+
   // Check if user is logged in on mount and set up auth listener
   useEffect(() => {
     const initializeAuth = async () => {
@@ -142,8 +178,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     })
 
+    // Add visibility change listener to refresh session when tab becomes visible again
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        console.log("Tab became visible, refreshing session...")
+        refreshSession()
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+
     return () => {
       subscription.unsubscribe()
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
   }, [])
 
@@ -340,6 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signOut,
         isLoading,
         refreshProfile,
+        refreshSession,
       }}
     >
       {children}

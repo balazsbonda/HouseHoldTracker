@@ -177,15 +177,16 @@ export default function NewTransactionPage() {
 
       console.log("Transaction added:", data)
 
+      // Show success message and wait for it to be seen
       toast({
         title: "Transaction added",
         description: "Your transaction has been successfully recorded.",
       })
 
-      // Navigate back after success
+      // Navigate back after a short delay to ensure the toast is seen
       setTimeout(() => {
         router.push("/transactions")
-      }, 1500)
+      }, 2000)
     } catch (error: any) {
       console.error("Error adding transaction:", error)
       toast({

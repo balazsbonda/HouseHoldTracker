@@ -81,15 +81,15 @@ export default function SettingsPage() {
 
         setHouseholdId(householdId)
 
-        // Fetch household members with a simpler query
+        // Fetch household members with a simpler query and no status filter
         const { data: membersData, error: membersError } = await supabase
           .from("household_members")
           .select(`
-            id,
-            user_id,
-            role,
-            status
-          `)
+          id,
+          user_id,
+          role,
+          status
+        `)
           .eq("household_id", householdId)
 
         if (membersError) {
@@ -104,6 +104,8 @@ export default function SettingsPage() {
           return
         }
 
+        console.log("Found household members:", membersData.length)
+
         // Get user profiles for the members
         const userIds = membersData.map((member) => member.user_id)
 
@@ -117,6 +119,8 @@ export default function SettingsPage() {
           setError("Could not fetch member profiles")
           return
         }
+
+        console.log("Found profiles:", profilesData ? profilesData.length : 0)
 
         // Create a map of user profiles
         const profileMap = new Map()
@@ -363,7 +367,7 @@ export default function SettingsPage() {
               <CardHeader>
                 <div className="flex items-center space-x-4">
                   <Avatar className="h-16 w-16">
-                    <AvatarImage src="/placeholder.svg" alt={profile.name} />
+                    <AvatarImage src={profile.avatar_url || "/placeholder.svg"} alt={profile.name} />
                     <AvatarFallback className="text-lg">{profile.name.charAt(0)}</AvatarFallback>
                   </Avatar>
                   <div>

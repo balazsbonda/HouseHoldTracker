@@ -141,6 +141,9 @@ export default function Home() {
         <div className="flex items-center justify-between space-y-2">
           <h2 className="text-3xl font-bold tracking-tight">Welcome, {profile.name}</h2>
           <div className="flex items-center space-x-2">
+            <Button variant="outline" onClick={() => window.location.reload()}>
+              Refresh Data
+            </Button>
             <Link href="/transactions/new">
               <Button>
                 <PlusCircle className="mr-2 h-4 w-4" />

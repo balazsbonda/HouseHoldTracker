@@ -23,10 +23,8 @@ interface HouseholdMember {
   user_id: string
   role: string
   status: string
-  profiles: {
-    name: string
-    email?: string
-  }
+  profile_name?: string
+  profile_email?: string
 }
 
 export default function SettingsPage() {
@@ -65,12 +63,9 @@ export default function SettingsPage() {
         setError(null)
 
         // Get user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+        const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
@@ -78,25 +73,24 @@ export default function SettingsPage() {
           return
         }
 
-        if (!householdMember) {
+        if (!householdId) {
           setError("No household found")
           setIsLoading(false)
           return
         }
 
-        setHouseholdId(householdMember.household_id)
+        setHouseholdId(householdId)
 
-        // Fetch household members
-        const { data: members, error: membersError } = await supabase
+        // Fetch household members with a simpler query
+        const { data: membersData, error: membersError } = await supabase
           .from("household_members")
           .select(`
             id,
             user_id,
             role,
-            status,
-            profiles:user_id(name, email)
+            status
           `)
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
 
         if (membersError) {
           console.error("Error fetching household members:", membersError)
@@ -104,9 +98,48 @@ export default function SettingsPage() {
           return
         }
 
-        if (members) {
-          setHouseholdMembers(members)
+        if (!membersData || membersData.length === 0) {
+          setHouseholdMembers([])
+          setIsLoading(false)
+          return
         }
+
+        // Get user profiles for the members
+        const userIds = membersData.map((member) => member.user_id)
+
+        const { data: profilesData, error: profilesError } = await supabase
+          .from("profiles")
+          .select("id, name, email")
+          .in("id", userIds)
+
+        if (profilesError) {
+          console.error("Error fetching profiles:", profilesError)
+          setError("Could not fetch member profiles")
+          return
+        }
+
+        // Create a map of user profiles
+        const profileMap = new Map()
+        if (profilesData) {
+          profilesData.forEach((profile) => {
+            profileMap.set(profile.id, {
+              name: profile.name,
+              email: profile.email,
+            })
+          })
+        }
+
+        // Combine the data
+        const enrichedMembers = membersData.map((member) => {
+          const memberProfile = profileMap.get(member.user_id)
+          return {
+            ...member,
+            profile_name: memberProfile?.name || "Unknown",
+            profile_email: memberProfile?.email || null,
+          }
+        })
+
+        setHouseholdMembers(enrichedMembers)
       } catch (err: any) {
         console.error("Error in fetchHouseholdData:", err)
         setError(err.message || "An error occurred while fetching household data")
@@ -237,20 +270,47 @@ export default function SettingsPage() {
         description: `${inviteEmail} has been added to your household.`,
       })
 
-      // Refresh member list
-      const { data: members } = await supabase
+      // Refresh the household members list
+      const { data: updatedMembers, error: refreshError } = await supabase
         .from("household_members")
         .select(`
           id,
           user_id,
           role,
-          status,
-          profiles:user_id(name, email)
+          status
         `)
         .eq("household_id", householdId)
 
-      if (members) {
-        setHouseholdMembers(members)
+      if (refreshError) throw refreshError
+
+      if (updatedMembers) {
+        // Get user profiles for the members
+        const userIds = updatedMembers.map((member) => member.user_id)
+
+        const { data: profilesData } = await supabase.from("profiles").select("id, name, email").in("id", userIds)
+
+        // Create a map of user profiles
+        const profileMap = new Map()
+        if (profilesData) {
+          profilesData.forEach((profile) => {
+            profileMap.set(profile.id, {
+              name: profile.name,
+              email: profile.email,
+            })
+          })
+        }
+
+        // Combine the data
+        const enrichedMembers = updatedMembers.map((member) => {
+          const memberProfile = profileMap.get(member.user_id)
+          return {
+            ...member,
+            profile_name: memberProfile?.name || "Unknown",
+            profile_email: memberProfile?.email || null,
+          }
+        })
+
+        setHouseholdMembers(enrichedMembers)
       }
 
       setInviteEmail("")
@@ -373,8 +433,8 @@ export default function SettingsPage() {
                       ) : (
                         householdMembers.map((member) => (
                           <TableRow key={member.id}>
-                            <TableCell className="font-medium">{member.profiles?.name || "Unknown"}</TableCell>
-                            <TableCell>{member.profiles?.email || "No email"}</TableCell>
+                            <TableCell className="font-medium">{member.profile_name || "Unknown"}</TableCell>
+                            <TableCell>{member.profile_email || "No email"}</TableCell>
                             <TableCell className="capitalize">{member.role}</TableCell>
                             <TableCell>
                               <span

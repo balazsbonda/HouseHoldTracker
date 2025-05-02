@@ -35,6 +35,7 @@ export default function TransactionsPage() {
   const [typeFilter, setTypeFilter] = useState("all")
   const [categoryFilter, setCategoryFilter] = useState("all")
   const [dateFilter, setDateFilter] = useState("all")
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -42,38 +43,50 @@ export default function TransactionsPage() {
 
       try {
         setIsLoading(true)
+        setError(null)
 
-        // Get user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+        console.log("Fetching transactions for user:", user.id)
+
+        // Use the RPC function to get the household ID
+        const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data. Please try again.")
           return
         }
 
-        if (!householdMember) {
+        if (!householdId) {
+          console.error("No household found for user")
+          setError("No household found for your account.")
           setIsLoading(false)
           return
         }
 
+        console.log("Found household ID:", householdId)
+
         // Fetch categories for filter dropdown
-        const { data: categoriesData } = await supabase
+        const { data: categoriesData, error: categoriesError } = await supabase
           .from("categories")
           .select("id, name")
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
           .order("name")
 
+        if (categoriesError) {
+          console.error("Error fetching categories:", categoriesError)
+          setError("Could not fetch categories. Please try again.")
+          return
+        }
+
         if (categoriesData) {
+          console.log("Found categories:", categoriesData.length)
           setCategories(categoriesData)
         }
 
         // Fetch transactions
-        const { data, error } = await supabase
+        const { data, error: transactionsError } = await supabase
           .from("transactions")
           .select(`
             id,
@@ -83,26 +96,33 @@ export default function TransactionsPage() {
             category:category_id(name),
             profiles:created_by(name)
           `)
-          .eq("household_id", householdMember.household_id)
+          .eq("household_id", householdId)
           .order("transaction_date", { ascending: false })
 
-        if (error) {
-          console.error("Error fetching transactions:", error)
+        if (transactionsError) {
+          console.error("Error fetching transactions:", transactionsError)
+          setError("Could not fetch transactions. Please try again.")
           return
         }
 
         if (data) {
-          console.log("Fetched transactions:", data)
+          console.log("Fetched transactions:", data.length)
           setTransactions(data)
+        } else {
+          console.log("No transactions found")
+          setTransactions([])
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error("Error fetching data:", error)
+        setError(error.message || "An error occurred while fetching data")
       } finally {
         setIsLoading(false)
       }
     }
 
-    fetchData()
+    if (user) {
+      fetchData()
+    }
   }, [user])
 
   // Filter transactions based on search and filters
@@ -156,6 +176,8 @@ export default function TransactionsPage() {
           </Button>
         </Link>
       </div>
+
+      {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4 mb-6">Error: {error}</div>}
 
       <Card className="mb-6">
         <CardHeader>
@@ -263,7 +285,7 @@ export default function TransactionsPage() {
                         ) : (
                           <ArrowDownIcon className="mr-1 h-4 w-4 text-red-600" />
                         )}
-                        ${Math.abs(transaction.amount).toFixed(2)}
+                        ${Math.abs(Number(transaction.amount)).toFixed(2)}
                       </div>
                     </TableCell>
                     <TableCell>{transaction.profiles?.name || "Unknown"}</TableCell>

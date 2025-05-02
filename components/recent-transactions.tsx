@@ -25,6 +25,7 @@ export function RecentTransactions() {
   const { user } = useAuth()
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchTransactions = async () => {
@@ -32,6 +33,9 @@ export function RecentTransactions() {
 
       try {
         setIsLoading(true)
+        setError(null)
+
+        console.log("Fetching recent transactions for user:", user.id)
 
         // Use the RPC function to get the household ID
         const { data: householdId, error: householdError } = await supabase.rpc("get_user_household_id", {
@@ -40,13 +44,21 @@ export function RecentTransactions() {
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
+          setError("Could not fetch household data")
           return
         }
 
-        if (!householdId) return
+        if (!householdId) {
+          console.error("No household found for user")
+          setError("No household found")
+          setIsLoading(false)
+          return
+        }
+
+        console.log("Found household ID:", householdId)
 
         // Get recent transactions for the household
-        const { data, error } = await supabase
+        const { data, error: transactionsError } = await supabase
           .from("transactions")
           .select(`
             id,
@@ -60,16 +72,22 @@ export function RecentTransactions() {
           .order("transaction_date", { ascending: false })
           .limit(5)
 
-        if (error) {
-          console.error("Error fetching transactions:", error)
+        if (transactionsError) {
+          console.error("Error fetching transactions:", transactionsError)
+          setError("Could not fetch transactions")
           return
         }
 
         if (data) {
+          console.log("Fetched recent transactions:", data.length)
           setTransactions(data)
+        } else {
+          console.log("No recent transactions found")
+          setTransactions([])
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error("Error fetching transactions:", error)
+        setError(error.message || "An error occurred while fetching transactions")
       } finally {
         setIsLoading(false)
       }
@@ -79,6 +97,10 @@ export function RecentTransactions() {
       fetchTransactions()
     }
   }, [user])
+
+  if (error) {
+    return <div className="text-center py-4 text-red-500">Error: {error}</div>
+  }
 
   if (isLoading) {
     return <div className="text-center py-4">Loading transactions...</div>
@@ -120,7 +142,7 @@ export function RecentTransactions() {
                 ) : (
                   <ArrowDownIcon className="mr-1 h-4 w-4 text-red-600" />
                 )}
-                ${Math.abs(transaction.amount).toFixed(2)}
+                ${Math.abs(Number(transaction.amount)).toFixed(2)}
               </div>
             </TableCell>
             <TableCell>{transaction.profiles?.name || "Unknown"}</TableCell>

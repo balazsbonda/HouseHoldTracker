@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "@/components/auth-provider"
 
@@ -12,6 +13,11 @@ export default function DebugPage() {
   const [tables, setTables] = useState<any[]>([])
   const [error, setError] = useState<string | null>(null)
   const [envVars, setEnvVars] = useState<{ [key: string]: string | undefined }>({})
+  const [profiles, setProfiles] = useState<any[]>([])
+  const [households, setHouseholds] = useState<any[]>([])
+  const [householdMembers, setHouseholdMembers] = useState<any[]>([])
+  const [transactions, setTransactions] = useState<any[]>([])
+  const [categories, setCategories] = useState<any[]>([])
 
   useEffect(() => {
     // Check environment variables
@@ -44,6 +50,9 @@ export default function DebugPage() {
         if (tablesData) {
           setTables(tablesData)
         }
+
+        // Fetch data from all tables for debugging
+        fetchAllData()
       } catch (e: any) {
         setConnectionStatus(`Exception: ${e.message}`)
         setError(e.message)
@@ -52,6 +61,63 @@ export default function DebugPage() {
 
     checkConnection()
   }, [])
+
+  const fetchAllData = async () => {
+    try {
+      // Fetch profiles
+      const { data: profilesData } = await supabase
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(10)
+
+      if (profilesData) {
+        setProfiles(profilesData)
+      }
+
+      // Fetch households
+      const { data: householdsData } = await supabase
+        .from("households")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(10)
+
+      if (householdsData) {
+        setHouseholds(householdsData)
+      }
+
+      // Fetch household members
+      const { data: membersData } = await supabase
+        .from("household_members")
+        .select("*, profiles:user_id(name)")
+        .order("created_at", { ascending: false })
+        .limit(10)
+
+      if (membersData) {
+        setHouseholdMembers(membersData)
+      }
+
+      // Fetch transactions
+      const { data: transactionsData } = await supabase
+        .from("transactions")
+        .select("*, profiles:created_by(name), category:category_id(name)")
+        .order("created_at", { ascending: false })
+        .limit(10)
+
+      if (transactionsData) {
+        setTransactions(transactionsData)
+      }
+
+      // Fetch categories
+      const { data: categoriesData } = await supabase.from("categories").select("*").order("name").limit(20)
+
+      if (categoriesData) {
+        setCategories(categoriesData)
+      }
+    } catch (error) {
+      console.error("Error fetching data:", error)
+    }
+  }
 
   return (
     <div className="container py-10">
@@ -99,7 +165,16 @@ export default function DebugPage() {
             )}
           </CardContent>
           <CardFooter>
-            <Button onClick={() => window.location.reload()}>Refresh</Button>
+            <Button
+              onClick={() => {
+                window.location.reload()
+              }}
+            >
+              Refresh Page
+            </Button>
+            <Button onClick={fetchAllData} className="ml-2">
+              Refresh Data
+            </Button>
           </CardFooter>
         </Card>
 
@@ -131,6 +206,191 @@ export default function DebugPage() {
                 </pre>
               </div>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Profiles</CardTitle>
+            <CardDescription>User profiles in your database</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>ID</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Created At</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {profiles.length > 0 ? (
+                  profiles.map((profile) => (
+                    <TableRow key={profile.id}>
+                      <TableCell className="font-mono text-xs">{profile.id}</TableCell>
+                      <TableCell>{profile.name}</TableCell>
+                      <TableCell>{new Date(profile.created_at).toLocaleString()}</TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={3} className="text-center">
+                      No profiles found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Households</CardTitle>
+            <CardDescription>Households in your database</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>ID</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Created By</TableHead>
+                  <TableHead>Created At</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {households.length > 0 ? (
+                  households.map((household) => (
+                    <TableRow key={household.id}>
+                      <TableCell className="font-mono text-xs">{household.id}</TableCell>
+                      <TableCell>{household.name}</TableCell>
+                      <TableCell className="font-mono text-xs">{household.created_by}</TableCell>
+                      <TableCell>{new Date(household.created_at).toLocaleString()}</TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-center">
+                      No households found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Household Members</CardTitle>
+            <CardDescription>Household members in your database</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Household ID</TableHead>
+                  <TableHead>User</TableHead>
+                  <TableHead>Role</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {householdMembers.length > 0 ? (
+                  householdMembers.map((member) => (
+                    <TableRow key={member.id}>
+                      <TableCell className="font-mono text-xs">{member.household_id}</TableCell>
+                      <TableCell>{member.profiles?.name || member.user_id}</TableCell>
+                      <TableCell>{member.role}</TableCell>
+                      <TableCell>{member.status}</TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-center">
+                      No household members found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Transactions</CardTitle>
+            <CardDescription>Recent transactions in your database</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Description</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead>Category</TableHead>
+                  <TableHead>Created By</TableHead>
+                  <TableHead>Date</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {transactions.length > 0 ? (
+                  transactions.map((transaction) => (
+                    <TableRow key={transaction.id}>
+                      <TableCell>{transaction.description}</TableCell>
+                      <TableCell className={transaction.amount > 0 ? "text-green-600" : "text-red-600"}>
+                        ${Math.abs(transaction.amount).toFixed(2)}
+                      </TableCell>
+                      <TableCell>{transaction.category?.name || "Uncategorized"}</TableCell>
+                      <TableCell>{transaction.profiles?.name || "Unknown"}</TableCell>
+                      <TableCell>{new Date(transaction.transaction_date).toLocaleDateString()}</TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center">
+                      No transactions found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Categories</CardTitle>
+            <CardDescription>Categories in your database</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Household ID</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {categories.length > 0 ? (
+                  categories.map((category) => (
+                    <TableRow key={category.id}>
+                      <TableCell>{category.name}</TableCell>
+                      <TableCell className="capitalize">{category.type}</TableCell>
+                      <TableCell className="font-mono text-xs">{category.household_id}</TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={3} className="text-center">
+                      No categories found
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
 

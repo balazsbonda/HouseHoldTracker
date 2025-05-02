@@ -40,33 +40,41 @@ export default function NewTransactionPage() {
 
       try {
         console.log("Fetching household for user:", user.id)
-        // Get user's household
-        const { data: householdMember, error: householdError } = await supabase
-          .from("household_members")
-          .select("household_id")
-          .eq("user_id", user.id)
-          .eq("status", "active")
-          .single()
+
+        // Use the RPC function to get the household ID
+        const { data: householdData, error: householdError } = await supabase.rpc("get_user_household_id", {
+          user_id_param: user.id,
+        })
 
         if (householdError) {
           console.error("Error fetching household:", householdError)
+          toast({
+            title: "Error",
+            description: "Could not fetch household data. Please try again.",
+            variant: "destructive",
+          })
           return
         }
 
-        if (householdMember) {
-          console.log("Found household:", householdMember.household_id)
-          setHouseholdId(householdMember.household_id)
+        if (householdData) {
+          console.log("Found household:", householdData)
+          setHouseholdId(householdData)
 
           // Fetch categories
           const { data: categoriesData, error: categoriesError } = await supabase
             .from("categories")
             .select("*")
-            .eq("household_id", householdMember.household_id)
+            .eq("household_id", householdData)
             .eq("type", transactionType)
             .order("name")
 
           if (categoriesError) {
             console.error("Error fetching categories:", categoriesError)
+            toast({
+              title: "Error",
+              description: "Failed to load categories. Please try again.",
+              variant: "destructive",
+            })
             return
           }
 
@@ -78,12 +86,19 @@ export default function NewTransactionPage() {
               setFormData((prev) => ({ ...prev, categoryId: categoriesData[0].id }))
             }
           }
+        } else {
+          console.error("No household found for user")
+          toast({
+            title: "Error",
+            description: "No household found for your account.",
+            variant: "destructive",
+          })
         }
       } catch (error) {
         console.error("Error fetching data:", error)
         toast({
           title: "Error",
-          description: "Failed to load categories. Please try again.",
+          description: "Failed to load data. Please try again.",
           variant: "destructive",
         })
       }
@@ -115,36 +130,45 @@ export default function NewTransactionPage() {
       return
     }
 
+    if (!formData.amount || Number.parseFloat(formData.amount) <= 0) {
+      toast({
+        title: "Error",
+        description: "Please enter a valid amount.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    if (!formData.description.trim()) {
+      toast({
+        title: "Error",
+        description: "Please enter a description.",
+        variant: "destructive",
+      })
+      return
+    }
+
     setIsLoading(true)
 
     try {
-      console.log("Adding transaction with data:", {
-        household_id: householdId,
-        category_id: formData.categoryId || null,
-        created_by: user.id,
-        description: formData.description,
-        amount: transactionType === "expense" ? -Math.abs(Number(formData.amount)) : Math.abs(Number(formData.amount)),
-        transaction_date: formData.date,
-        notes: formData.notes || null,
-      })
-
       // Calculate amount based on transaction type
       const amount =
         transactionType === "expense" ? -Math.abs(Number(formData.amount)) : Math.abs(Number(formData.amount))
 
+      const transactionData = {
+        household_id: householdId,
+        category_id: formData.categoryId || null,
+        created_by: user.id,
+        description: formData.description.trim(),
+        amount: amount,
+        transaction_date: formData.date,
+        notes: formData.notes.trim() || null,
+      }
+
+      console.log("Adding transaction with data:", transactionData)
+
       // Insert transaction
-      const { data, error } = await supabase
-        .from("transactions")
-        .insert({
-          household_id: householdId,
-          category_id: formData.categoryId || null,
-          created_by: user.id,
-          description: formData.description,
-          amount: amount,
-          transaction_date: formData.date,
-          notes: formData.notes || null,
-        })
-        .select()
+      const { data, error } = await supabase.from("transactions").insert(transactionData).select()
 
       if (error) {
         console.error("Error adding transaction:", error)
@@ -189,18 +213,23 @@ export default function NewTransactionPage() {
     }
 
     try {
-      const { data, error } = await supabase
-        .from("categories")
-        .insert({
-          household_id: householdId,
-          name: newCategoryName.trim(),
-          type: transactionType,
-        })
-        .select()
+      const categoryData = {
+        household_id: householdId,
+        name: newCategoryName.trim(),
+        type: transactionType,
+      }
 
-      if (error) throw error
+      console.log("Adding new category:", categoryData)
+
+      const { data, error } = await supabase.from("categories").insert(categoryData).select()
+
+      if (error) {
+        console.error("Error adding category:", error)
+        throw error
+      }
 
       if (data) {
+        console.log("Category added:", data)
         // Add new category to list and select it
         setCategories((prev) => [...prev, data[0]])
         setFormData((prev) => ({ ...prev, categoryId: data[0].id }))
@@ -211,11 +240,11 @@ export default function NewTransactionPage() {
           description: "Your new category has been created.",
         })
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error adding category:", error)
       toast({
         title: "Error",
-        description: "Failed to add category. Please try again.",
+        description: error.message || "Failed to add category. Please try again.",
         variant: "destructive",
       })
     }

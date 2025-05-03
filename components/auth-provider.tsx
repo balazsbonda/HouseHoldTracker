@@ -62,24 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!data) {
         console.log("No profile found for user:", userId)
-        // Create a default profile if none exists
-        const { data: newProfile, error: createError } = await supabase
-          .from("profiles")
-          .insert({
-            id: userId,
-            name: "New User",
-            avatar_url: null,
-          })
-          .select()
-          .single()
-
-        if (createError) {
-          console.error("Error creating default profile:", createError)
-          return null
-        }
-
-        console.log("Created default profile:", newProfile)
-        return newProfile
+        return null
       }
 
       console.log("Found profile:", data)
@@ -238,7 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  // Sign up function
+  // Sign up function - FIXED to use API route
   const signUp = async (email: string, password: string, name: string) => {
     setIsLoading(true)
     try {
@@ -266,87 +249,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       console.log("Auth user created:", data.user.id)
 
-      // Step 2: Create a profile for the new user
-      const { data: profileData, error: profileError } = await supabase
-        .from("profiles")
-        .insert({
-          id: data.user.id,
+      // Wait for the auth user to be fully created
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+
+      // Step 2: Call our API to set up the user's profile, household, etc.
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          userId: data.user.id,
           name: name,
-          avatar_url: null,
-        })
-        .select()
-        .single()
+        }),
+      })
 
-      if (profileError) {
-        console.error("Profile creation error:", profileError)
-        throw profileError
+      if (!response.ok) {
+        const errorData = await response.json()
+        throw new Error(errorData.error || "Failed to complete registration")
       }
 
-      console.log("Profile created:", profileData)
-
-      // Step 3: Create a default household for the new user
-      const { data: household, error: householdError } = await supabase
-        .from("households")
-        .insert({
-          name: `${name}'s Household`,
-          created_by: data.user.id,
-        })
-        .select()
-        .single()
-
-      if (householdError) {
-        console.error("Household creation error:", householdError)
-        throw householdError
-      }
-
-      console.log("Household created:", household)
-
-      // Step 4: Add the user as the owner of the household
-      const { data: memberData, error: memberError } = await supabase
-        .from("household_members")
-        .insert({
-          household_id: household.id,
-          user_id: data.user.id,
-          role: "owner",
-          status: "active",
-        })
-        .select()
-        .single()
-
-      if (memberError) {
-        console.error("Household member creation error:", memberError)
-        throw memberError
-      }
-
-      console.log("Household member created:", memberData)
-
-      // Step 5: Add default categories
-      const defaultCategories = [
-        { name: "Groceries", type: "expense", household_id: household.id },
-        { name: "Utilities", type: "expense", household_id: household.id },
-        { name: "Rent/Mortgage", type: "expense", household_id: household.id },
-        { name: "Entertainment", type: "expense", household_id: household.id },
-        { name: "Dining Out", type: "expense", household_id: household.id },
-        { name: "Transportation", type: "expense", household_id: household.id },
-        { name: "Healthcare", type: "expense", household_id: household.id },
-        { name: "Shopping", type: "expense", household_id: household.id },
-        { name: "Salary/Wages", type: "income", household_id: household.id },
-        { name: "Bonus", type: "income", household_id: household.id },
-        { name: "Interest", type: "income", household_id: household.id },
-        { name: "Gifts", type: "income", household_id: household.id },
-      ]
-
-      const { data: categoriesData, error: categoriesError } = await supabase
-        .from("categories")
-        .insert(defaultCategories)
-        .select()
-
-      if (categoriesError) {
-        console.error("Categories creation error:", categoriesError)
-        throw categoriesError
-      }
-
-      console.log("Default categories created:", categoriesData.length)
+      const result = await response.json()
+      console.log("Registration completed successfully:", result)
 
       return data
     } catch (error) {

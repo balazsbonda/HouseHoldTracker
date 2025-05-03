@@ -20,6 +20,7 @@ export default function RegisterPage() {
   const { toast } = useToast()
   const { signUp, isLoading } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
+  const [registrationStatus, setRegistrationStatus] = useState("")
 
   const [formData, setFormData] = useState({
     name: "",
@@ -46,18 +47,25 @@ export default function RegisterPage() {
     }
 
     try {
+      setRegistrationStatus("Creating your account...")
       await signUp(formData.email, formData.password, formData.name)
 
+      setRegistrationStatus("Account created successfully!")
       toast({
         title: "Registration successful",
         description: "Your account has been created. You can now log in.",
       })
 
-      router.push("/auth/login")
-    } catch (error) {
+      // Wait a moment before redirecting to ensure the user sees the success message
+      setTimeout(() => {
+        router.push("/auth/login")
+      }, 2000)
+    } catch (error: any) {
+      console.error("Registration error:", error)
+      setRegistrationStatus("")
       toast({
         title: "Registration failed",
-        description: "There was a problem creating your account. Please try again.",
+        description: error.message || "There was a problem creating your account. Please try again.",
         variant: "destructive",
       })
     }
@@ -153,6 +161,12 @@ export default function RegisterPage() {
                 </Button>
               </div>
             </div>
+
+            {registrationStatus && (
+              <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-md p-3 text-center">
+                {registrationStatus}
+              </div>
+            )}
           </CardContent>
           <CardFooter className="flex flex-col">
             <Button type="submit" className="w-full" disabled={isLoading}>

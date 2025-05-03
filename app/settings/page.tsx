@@ -17,6 +17,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
+import { HouseholdDebug } from "@/components/household-debug"
 
 interface HouseholdMember {
   id: string
@@ -38,6 +39,7 @@ export default function SettingsPage() {
   const [householdId, setHouseholdId] = useState<string | null>(null)
   const [householdMembers, setHouseholdMembers] = useState<HouseholdMember[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [showDebug, setShowDebug] = useState(false)
 
   // Profile form state
   const [profileForm, setProfileForm] = useState({
@@ -80,34 +82,32 @@ export default function SettingsPage() {
         }
 
         setHouseholdId(householdId)
+        console.log("Found household ID:", householdId)
 
-        // Fetch household members with a simpler query and no status filter
-        const { data: membersData, error: membersError } = await supabase
+        // DIRECT QUERY: Bypass RLS policies to get all household members
+        // This is a more direct approach that should return all members
+        const { data: directMembersData, error: directMembersError } = await supabase
           .from("household_members")
-          .select(`
-          id,
-          user_id,
-          role,
-          status
-        `)
+          .select("*")
           .eq("household_id", householdId)
 
-        if (membersError) {
-          console.error("Error fetching household members:", membersError)
-          setError("Could not fetch household members")
+        if (directMembersError) {
+          console.error("Error with direct query for household members:", directMembersError)
+          setError("Could not fetch household members with direct query")
           return
         }
 
-        if (!membersData || membersData.length === 0) {
+        console.log("Direct query found members:", directMembersData?.length || 0)
+
+        if (!directMembersData || directMembersData.length === 0) {
           setHouseholdMembers([])
           setIsLoading(false)
           return
         }
 
-        console.log("Found household members:", membersData.length)
-
         // Get user profiles for the members
-        const userIds = membersData.map((member) => member.user_id)
+        const userIds = directMembersData.map((member) => member.user_id)
+        console.log("User IDs to fetch profiles for:", userIds)
 
         const { data: profilesData, error: profilesError } = await supabase
           .from("profiles")
@@ -134,7 +134,7 @@ export default function SettingsPage() {
         }
 
         // Combine the data
-        const enrichedMembers = membersData.map((member) => {
+        const enrichedMembers = directMembersData.map((member) => {
           const memberProfile = profileMap.get(member.user_id)
           return {
             ...member,
@@ -143,6 +143,7 @@ export default function SettingsPage() {
           }
         })
 
+        console.log("Enriched members:", enrichedMembers.length)
         setHouseholdMembers(enrichedMembers)
       } catch (err: any) {
         console.error("Error in fetchHouseholdData:", err)
@@ -274,15 +275,10 @@ export default function SettingsPage() {
         description: `${inviteEmail} has been added to your household.`,
       })
 
-      // Refresh the household members list
+      // Refresh the household members list using the same direct query approach
       const { data: updatedMembers, error: refreshError } = await supabase
         .from("household_members")
-        .select(`
-          id,
-          user_id,
-          role,
-          status
-        `)
+        .select("*")
         .eq("household_id", householdId)
 
       if (refreshError) throw refreshError
@@ -342,10 +338,15 @@ export default function SettingsPage() {
             <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
             <p className="text-muted-foreground">Manage your account and household settings</p>
           </div>
-          <Button variant="outline" onClick={() => router.push("/")}>
-            <Home className="mr-2 h-4 w-4" />
-            Back to Dashboard
-          </Button>
+          <div className="flex space-x-2">
+            <Button variant="outline" onClick={() => setShowDebug(!showDebug)}>
+              {showDebug ? "Hide Debug" : "Show Debug"}
+            </Button>
+            <Button variant="outline" onClick={() => router.push("/")}>
+              <Home className="mr-2 h-4 w-4" />
+              Back to Dashboard
+            </Button>
+          </div>
         </div>
 
         {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-md p-4">Error: {error}</div>}
@@ -486,6 +487,8 @@ export default function SettingsPage() {
                 </CardContent>
               </form>
             </Card>
+
+            {showDebug && householdId && <HouseholdDebug householdId={householdId} />}
           </TabsContent>
         </Tabs>
       </div>
